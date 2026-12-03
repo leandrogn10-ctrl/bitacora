@@ -24,7 +24,8 @@ persisted to `localStorage['bitacora.v2']`.
 - **event** ∈ `item.events[]` = an *encounter*: `{ id, date, kind, rating, status, notes, claudeNote,
   publicReview, claudeReplies[] }`
 - **Projection (critical):** the flat fields `rating/status/completedAt/notes/claudeNote/publicReview/
-  claudeReplies` on the item are a *denormalized mirror of the latest event*, kept current by
+  claudeReplies` on the item are a *denormalized mirror of the latest event* (except `rating`: the
+  latest RATED pass, or for a TV collection the average across seasons — `projectedRating()`), kept current by
   **`projectItem(item)`**. Every render path, the gist sync, and the LeandroOS `newtab.js` integration
   read these flat fields → `events[]` is purely additive. `migrate()` back-fills one event per legacy
   item (idempotent). **All writes go through the latest event then `projectItem()`** (entry submit,

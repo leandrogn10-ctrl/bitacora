@@ -1724,14 +1724,22 @@ function latestEvent(item) { return item && item.events && item.events.length ? 
 function evSortKey(ev) { return ev.pre ? '' : (ev.date || ''); }
 function byEvDate(a, b) { const x = evSortKey(a), y = evSortKey(b); return x < y ? -1 : x > y ? 1 : 0; }
 // Stamp the flat (projected) fields onto the title from its events.
-// rating = AVERAGE across all rated passes (seasons / rewatches) — the card, filters,
-// stats, gist sync and LeandroOS all read this; per-pass ratings live on the events.
+// rating: for a SERIAL (TV — each pass is a season) the AVERAGE of the rated passes; for everything
+// else the LATEST rated pass, because a rewatch / reread is a revised verdict (Leandro, 2-dec-2026: Digger
+// 4.5 → 5 read as ★4.5). The card, filters, stats, gist sync and LeandroOS all read this; per-pass ratings
+// live on the events.
 // Every other flat field mirrors the latest event.
+function isSerial(collectionId) { return /tv|serie|show/.test((collectionId || '').toLowerCase()); }
+function projectedRating(item) {
+  const rated = (item.events || []).filter(e => e.rating > 0);
+  if (!rated.length) return 0;
+  if (isSerial(item.collectionId)) return Math.round(rated.reduce((s, e) => s + e.rating, 0) / rated.length * 100) / 100;
+  return rated.slice().sort(byEvDate)[rated.length - 1].rating;
+}
 function projectItem(item) {
   const ev = latestEvent(item);
   if (!ev) return item;
-  const rated = (item.events || []).filter(e => e.rating > 0);
-  item.rating = rated.length ? Math.round(rated.reduce((s, e) => s + e.rating, 0) / rated.length * 100) / 100 : 0;
+  item.rating = projectedRating(item);
   item.label = ev.label || '';
   // An in-flight pass wins the projected status: you're "watching S6" even when a
   // later-dated pass is already done (active > paused > latest event's status). Keeps
@@ -2677,7 +2685,7 @@ function renderShelf() {
       takeCount > 0 ? `<div class="has-claude-takes">${takeCount} claude take${takeCount === 1 ? '' : 's'}</div>` : '',
     ].filter(Boolean).join('');
     const passes = (it.events || []).length;
-    const ratingTitle = passes > 1 ? `★${it.rating || 0} — average of ${passes} passes` : `${it.rating || 0}/5`;
+    const ratingTitle = passes > 1 ? `★${it.rating || 0} — ${isSerial(it.collectionId) ? 'average' : 'latest'} of ${passes} passes` : `${it.rating || 0}/5`;
     return `<article class="item-card" data-id="${it.id}" style="--mc:${collColor(it.collectionId)}">
       <div class="row1"><div class="title">${escapeHtml(displayTitle(it))}</div><div class="rating" title="${ratingTitle}">${stars}${passes > 1 ? `<span class="pass-count">×${passes}</span>` : ''}</div></div>
       <div class="meta"><span class="status-pill status-${it.status}">${STATUS_LABELS[it.status]}</span><span>${escapeHtml(collName)}</span></div>
@@ -2907,7 +2915,7 @@ function openEntryModal(item) {
   document.getElementById('modal-title').textContent = item ? 'Edit entry' : 'New entry';
   entryForm.reset();
   populateFormCollections();
-  // The form edits the LATEST EVENT — with rating projected as an average, the flat
+  // The form edits the LATEST EVENT — with rating projected across passes, the flat
   // fields no longer equal the latest pass, so read per-encounter fields off the event.
   const ev = latestEvent(item);
   editingEventId = ev?.id || null;
@@ -4518,9 +4526,9 @@ function buildClaudeMessage(entry, isNew) {
   // Season/rewatch context: the passes before this one, so takes can track the arc.
   const prior = (entry.events || []).slice(0, -1);
   if (prior.length) lines.push(`- His prior passes: ${prior.map(e => `${e.label || 'pass'}${e.rating ? ` ★${e.rating}` : ' (unrated)'} · ${e.pre ? 'before he kept this log' : (e.date || '—')}`).join(' — ')}`);
-  // React to THIS pass's rating; the projected item.rating is the cross-pass average.
+  // React to THIS pass's rating; for a serial the projected item.rating is the cross-season average.
   const evRating = latestEvent(entry)?.rating || 0;
-  if (evRating) lines.push(`- Rating: ${evRating}/5${(entry.events || []).length > 1 ? ` (this pass — his average across passes is ★${entry.rating})` : ''}`);
+  if (evRating) lines.push(`- Rating: ${evRating}/5${(entry.events || []).length > 1 && isSerial(entry.collectionId) ? ` (this pass — his average across seasons is ★${entry.rating})` : ''}`);
   // FEAT-05: pull mood + pace tags out as labeled signals; the rest stay generic Tags.
   const moodGroupId = (state.tagGroups.find(g => (g.name || '').toLowerCase() === 'mood') || {}).id;
   const paceGroupId = (state.tagGroups.find(g => (g.name || '').toLowerCase() === 'pace') || {}).id;
