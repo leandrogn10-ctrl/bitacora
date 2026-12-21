@@ -1,8 +1,9 @@
 #!/bin/bash
 # Bitácora — the nightly re-sign. Free signing dies every 7 days; this rebuilds the app with a fresh
 # personal-team profile and installs it over Wi-Fi to the paired phone, with Xcode closed.
-# Run by launchd (com.leandro-os.bitacora-resign) at 03:40 and 13:10 — two shots at catching the
-# phone awake, matching El Quiosco's schedule so the two apps never disagree about when that is.
+# Run ON DEMAND by launchd (com.leandro-os.bitacora-resign, no schedule since 1-oct), kickstarted by
+# ~/.leandro-os/firma.py when the phone is here AND unlocked with under 3 days left — the fixed 03:40/13:10
+# shots mostly found it locked. Also the Admin button and the Portero line.
 # By hand: bash ~/Projects/bitacora/ios-bitacora/resign.sh
 # Logs to ~/.leandro-os/bitacora-resign.log; failures go to the caja under src `bitacora`.
 #
@@ -27,7 +28,7 @@ say "start"
 # Reachability. Match EITHER id: Xcode 27 (devicectl 642.16) flipped the Identifier column from the
 # devicectl identifier to the hardware UDID, so a gate grepping only $DEV reads a reachable phone as
 # unreachable. «available (paired)» is the table's word for reachable.
-xcrun devicectl list devices 2>/dev/null | grep -E "$DEV|$UDID" | grep -q "available (paired)" \
+xcrun devicectl list devices 2>/dev/null | grep -E "$DEV|$UDID" | grep -qE "available \(paired\)|[[:space:]]connected[[:space:]]" \
   || fail "phone not reachable (not on this network, or asleep too long)"
 
 # Ship a COMMITTED index.html, never the working tree. An unattended 3am install of a half-edited
@@ -44,19 +45,22 @@ python3 "$HERE/build-bitacora.py" --src "$TMP/index.html" >>"$LOG" 2>&1 || fail 
 # Xcode REUSES a valid profile rather than minting a fresh one, so a nightly rebuild does NOT by
 # itself extend the expiry. Under 3 days left, delete it so -allowProvisioningUpdates mints a new
 # 7-day one — without this the app dies on schedule while this log prints "ok" every night.
+# A SIGN-OUT MUST NOT DESTROY A WORKING PROFILE. Xcode has dropped its Apple ID on its own (24-sep, 25-sep, 30-sep):
+# with no account it cannot mint a replacement, so deleting the old one turned a living app into a dead one (Forja, 30-sep).
+ACCT=0; defaults read com.apple.dt.Xcode DVTDeveloperAccountManagerAppleIDLists 2>/dev/null | grep -q identifier && ACCT=1
 PD="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
 for f in "$PD"/*.mobileprovision; do
   [ -f "$f" ] || continue
   security cms -D -i "$f" 2>/dev/null | grep -q "$BUNDLE" || continue
   E=$(security cms -D -i "$f" 2>/dev/null | plutil -extract ExpirationDate raw -o - - 2>/dev/null)
   ES=$(date -j -u -f "%Y-%m-%dT%H:%M:%SZ" "$E" +%s 2>/dev/null || echo 0)
-  if [ $(( ES - $(date +%s) )) -lt $(( 3*86400 )) ]; then say "profile $E within 3 days → removing to force a fresh one"; rm -f "$f"; fi
+  if [ $(( ES - $(date +%s) )) -lt $(( 3*86400 )) ]; then if [ $ACCT = 1 ]; then say "profile $E within 3 days → removing to force a fresh one"; rm -f "$f"; else say "profile $E within 3 days but Xcode has NO Apple ID → keeping it"; fi; fi
 done
 
 cd "$HERE" || fail "cd"
 if ! xcodebuild -project Bitacora.xcodeproj -scheme Bitacora -sdk iphoneos -configuration Debug \
      -derivedDataPath "$DD" -destination "id=$DEV" -allowProvisioningUpdates build >>"$LOG.build" 2>&1; then
-  fail "xcodebuild (see $LOG.build)"
+  { [ $ACCT = 1 ] || fail "no Apple ID in Xcode (Xcode → Settings → Accounts)"; fail "xcodebuild (see $LOG.build)"; }
 fi
 
 # Pull the vault off the phone BEFORE replacing the app, so the Mac keeps a copy the phone cannot

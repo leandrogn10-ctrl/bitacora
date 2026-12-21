@@ -45,9 +45,11 @@ certificate produces. And `resign.sh` pulls the vault off the phone before each 
 copies in `~/.leandro-os/bitacora-vault/`, so the Mac holds a history the phone cannot erase.
 
 ## The nightly re-sign
-`resign.sh`, run by `com.leandro-os.bitacora-resign` at **03:40 and 13:10** — the same two times as El
-Quiosco, on purpose: the failure mode is not "3am is the wrong hour", it is that one run gets exactly
-one shot at catching the phone awake. The script is idempotent and only mints a profile under 3 days.
+`resign.sh`, run ON DEMAND by `com.leandro-os.bitacora-resign` (no schedule since 1-oct-2026). The
+agent is kickstarted by `~/.leandro-os/firma.py`: a 10-minute tick that fires only when a profile is under
+3 days AND the phone is on the network AND unlocked, plus the city's Admin ▸ Records button and Portero
+line. The fixed 03:40/13:10 shots mostly found the phone locked. The script is idempotent and only mints a
+profile under 3 days — and only deletes the old one when Xcode HAS an Apple ID to mint a new one with.
 
 Things in it that look like details and are not:
 
@@ -109,8 +111,8 @@ The only honest readout is the expiry read back out of the built app, which is w
 - **A mint under launchd.** The mint was the by-hand run. First real chance is ~22-sep, when the
   profile drops under 3 days. El Quiosco's run does not answer this for Bitácora if the session
   contexts differ.
-- **An install against a locked or sleeping phone.** Completely unknown in both directions — and
-  the 03:40 run depends on it.
+- ~~An install against a locked phone~~ — **answered 1-oct:** it fails. xcodebuild waits ~17 min
+  («needs to be unlocked to enable development services») and times out. Hence firma.py's lock gate.
 - **The vault pull.** `devicectl device copy from --domain-type appDataContainer` returns
   `CoreDeviceError 7000` ("failed to retrieve the file node"), which is almost certainly *no such
   file* — the app has not yet been opened on the phone, so it has written no vault — rather than a
