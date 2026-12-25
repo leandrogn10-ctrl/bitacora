@@ -4087,6 +4087,70 @@ async function gistFetch(method, path, body = null) {
     throw e;
   } finally { clearTimeout(timer); }
 }
+/* ═══ DUET-REPLAY · copied from leandro-os telegrafo/src/replay.js, edit it there ═══
+   Changes Leandro asked Duet for, applied once each and in order. A field he has edited since keeps HIS value. */
+function duetFind(box, id) { return Array.isArray(box) ? box.find(x => x && x.id === id) : (box && box.id === id ? box : undefined); }
+function duetSame(a, b) { return JSON.stringify(a === undefined ? null : a) === JSON.stringify(b === undefined ? null : b); }
+function duetOne(state, op) {   // → the top-level row it changed, true (nothing left to do), false (his version stands), or null (a newer kind than this build knows)
+  if (!['items', 'sessions', 'bodyweight', 'cardio', 'exercises', 'plan'].includes(op.in) || !['add', 'del', 'set'].includes(op.op)) return null;
+  if (op.sub && op.sub !== 'events') return null;
+  const top = op.sub || op.op !== 'add' ? duetFind(state[op.in], op.key) : null;
+  if (op.op === 'add') {
+    if (op.sub && !top) return false;
+    const row = JSON.parse(JSON.stringify(op.row));
+    if (op.in === 'plan') { if (state.plan) return state.plan.id === row.id; state.plan = row; return row; }
+    const list = op.sub ? top[op.sub] : state[op.in];
+    if (!Array.isArray(list)) return false;
+    if (duetFind(list, row.id)) return true;
+    list.push(row);
+    if (top && top.updatedAt) top.updatedAt = Math.max(top.updatedAt, op.at);
+    return top || row;
+  }
+  if (op.op === 'del') {
+    if (!top) return true;
+    if (top.updatedAt > op.at) return false;
+    if (op.sub) { top[op.sub] = (top[op.sub] || []).filter(x => x.id !== op.subKey); return top; }
+    if (op.in === 'plan') state.plan = null; else state[op.in] = state[op.in].filter(x => x !== top);
+    return true;
+  }
+  const row = op.sub ? duetFind(top && top[op.sub], op.subKey) : top;
+  if (!row) return false;
+  let n = 0;
+  for (const k of Object.keys(op.set)) if (duetSame(row[k], op.was[k]) && !duetSame(row[k], op.set[k])) { row[k] = JSON.parse(JSON.stringify(op.set[k])); n++; }
+  if (!n) return Object.keys(op.set).every(k => duetSame(row[k], op.set[k]));
+  if (top.updatedAt) top.updatedAt = Math.max(top.updatedAt, op.at);
+  return top;
+}
+function duetReplay(state, file, touch) {   // → how many changes this copy had not seen
+  if (!state || !file || !Array.isArray(file.ops)) return 0;
+  const seen = {}, old = state.duetSeen || {}, cut = Date.now() - 40 * 86400000;
+  for (const id of Object.keys(old)) if (Math.abs(old[id]) > cut) seen[id] = old[id];
+  let n = 0;
+  for (const op of file.ops) {
+    if (!op || !op.id || seen[op.id]) continue;
+    const r = duetOne(state, op);
+    if (r === null) continue;
+    seen[op.id] = r ? op.at : -op.at; n++;   // negative = his own edit stood
+    if (r && r !== true && touch) touch(r);
+  }
+  state.duetSeen = seen;
+  return n;
+}
+/* ═══ /DUET-REPLAY ═══ */
+// Claude Duet's changes to this log ride a second file in the same gist, written only by the Telégrafo server. Laid over
+// this copy on every pull and before every push, so a save from here never runs over one. Never bumps lastModified.
+const DUET_FILENAME = 'bitacora-duet.json';
+function duetFold(gist) {   // → how many changes this copy had not seen
+  state.duetApp = 1;   // tells the server this build replays them
+  const f = gist?.files?.[DUET_FILENAME]; if (!f?.content) return 0;
+  try { return duetReplay(state, JSON.parse(f.content), it => { it.events.sort(byEvDate); projectItem(it); }); }
+  catch (e) { console.warn('duet file unreadable', e); return 0; }
+}
+let duetPulledAt = Date.now();   // a log left open in the background shows what changed meanwhile when it comes back
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible' || !isSyncEnabled() || Date.now() - duetPulledAt < 60000 || document.querySelector('dialog[open]')) return;
+  duetPulledAt = Date.now(); syncPull();
+});
 let syncPushTimer = null;
 function scheduleSyncPush() { if (!isSyncEnabled()) return; clearTimeout(syncPushTimer); syncPushTimer = setTimeout(syncPush, 1500); }
 
@@ -4117,14 +4181,18 @@ async function _syncPull(force = false) {
       state = migrate(remoteState);
       state.settings.sync = preservedSync;
       state.settings.claude = preservedClaude;
+      duetFold(gist);
       state.settings.sync.lastSyncedAt = Date.now();
       suppressSync = true; save({ markModified: false, push: false }); suppressSync = false;
       renderAll();
       toast('synced from cloud.');
     } else {
+      const duet = duetFold(gist);
       state.settings.sync.lastSyncedAt = Date.now();
       save({ markModified: false, push: false });
+      if (duet) { renderAll(); toast('updated by Duet.'); }
     }
+    if (!remoteState.duetApp) scheduleSyncPush();   // once: the server learns this build replays Duet's changes
     setSyncPipState('on');
   } catch (e) { console.error('pull', e); losErr('sync.pull.fail', { err: String(e.message || e).slice(0, 160), online: navigator.onLine }); toast('pull failed: ' + e.message, true); setSyncPipState(navigator.onLine ? 'error' : 'offline'); }
 }
@@ -4132,6 +4200,7 @@ async function _syncPush() {
   if (!isSyncEnabled()) return;
   try {
     setSyncPipState('syncing');
+    if (duetFold(await gistFetch('GET', `/gists/${state.settings.sync.gistId}`))) renderAll();
     const content = JSON.stringify(cleanStateForSync(), null, 2);
     await gistFetch('PATCH', `/gists/${state.settings.sync.gistId}`, { files: { 'bitacora.json': { content } } });
     state.settings.sync.lastSyncedAt = Date.now();

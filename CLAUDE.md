@@ -69,6 +69,10 @@ settings, **never logged or exported**.
 - `save()` → `persistState()` with a `QuotaExceededError` guard (prunes oldest event takes).
 - Sync = GitHub Gist; **`cleanStateForSync()` / `cleanStateForExport()` strip secrets** (PAT / API key /
   gist id). Never re-introduce secrets into exports.
+- **Claude Duet writes here too** (via leandro-os `telegrafo/`): an ordered list, `bitacora-duet.json`, in the same gist. `duetFold`
+  lays it over this copy on every pull and before every push, never bumping `lastModified`; his own edit wins per field. The
+  `DUET-REPLAY` block is GENERATED (leandro-os `build_duet_replay.js`), never edited here. Gate: `test-duet.html`. A pass stamped
+  `noPost` is one he did not say to post: LeandroOS keeps it off his public Letterboxd.
 - Code-push (Settings) pushes `index.html` + `sw.js` to GitHub Pages.
 - **Bump `sw.js` `CACHE_NAME` on every shipped change** (the live value is in `sw.js` — a number copied here goes stale) — or phones serve a
   stale cached app.

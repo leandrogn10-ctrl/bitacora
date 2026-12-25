@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<!-- Claude Duet's changes, replayed by the real app in an iframe over a fake gist. Every HARNESS: line must PASS before a push
+     that touches the sync block. Run on a FRESH port:
+     python3 -m http.server PORT → chrome --headless --virtual-time-budget=20000 --dump-dom http://localhost:PORT/test-duet.html
+     The replay itself is pinned in leandro-os (test-duet-libros.js); this is the app's half: pull, push, merge, reload. -->
+<html><head><meta charset="utf-8"></head><body>
+<pre id="out"></pre><iframe id="f" style="width:900px;height:800px"></iframe>
+<script>
+'use strict';
+const out = [], log = (n, ok, x) => { out.push(`HARNESS: ${ok ? 'PASS' : 'FAIL'} >> ${n}${x ? ' >> ' + x : ''}`); document.getElementById('out').textContent = out.join('\n'); };
+const f = document.getElementById('f'), sleep = ms => new Promise(r => setTimeout(r, ms));
+(async () => {
+  try {
+    localStorage.clear();
+    const T0 = Date.now(), gist = { files: {} }, sent = [];
+    const load = async () => { f.src = 'index.html?' + Math.random(); await new Promise(r => f.onload = r); const w = f.contentWindow;
+      w.fetch = async (url, o = {}) => { if (!String(url).startsWith('https://api.github.com/')) return new w.Response('{}');
+        if (o.method === 'PATCH') for (const [n, x] of Object.entries(JSON.parse(o.body).files)) { gist.files[n] = { content: x.content }; sent.push(n); }
+        return new w.Response(JSON.stringify(gist)); };
+      await sleep(300); return w; };
+    const w = await load(), S = () => w.eval('state'), use = x => { w.__s = x; w.eval('state = window.__s'); }, clean = x => JSON.parse(JSON.stringify(x));
+    const ev = (id, o) => ({ id, date: '2026-01-02', kind: 'watch', label: '', rating: 0, status: 'queued', notes: '', noteSource: '', claudeNote: '', publicReview: '', claudeReplies: [], ...o });
+    const item = (id, title, events) => ({ id, title, collectionId: 'films', tags: [], config: '', year: 2001, creator: 'X', createdAt: '2026-01-01', updatedAt: 10, events });
+    const base = () => w.eval('migrate')({ collections: [{ id: 'films', name: 'Films' }], items: [item('a', 'Alpha', [ev('a1')]), item('b', 'Beta', [ev('b1', { status: 'done', rating: 3 })])], lastModified: 50, settings: { sync: { enabled: true, githubPat: 'x', gistId: 'g', lastSyncedAt: null } } });
+    const put = (n, x) => { gist.files[n] = { content: JSON.stringify(x) }; }, ops = (...o) => put('bitacora-duet.json', { v: 1, ops: o.map((x, i) => ({ at: T0 + i, ...x })) });
+    const rate = { id: 'o1', op: 'set', in: 'items', key: 'a', sub: 'events', subKey: 'a1', set: { rating: 4.5, status: 'done', noPost: true }, was: { rating: 0, status: 'queued', noPost: null } };
+
+    const mine = base(); mine.lastModified = 100; mine.items[1].events[0].claudeNote = 'typed offline'; use(mine);
+    put('bitacora.json', clean(base())); ops(rate); await w.eval('syncPull')();
+    log('unsent edits survive the pull, and the change lands beside them', S().items[1].events[0].claudeNote === 'typed offline' && S().items[0].rating === 4.5 && S().items[0].status === 'done', JSON.stringify([S().items[0].rating, S().items[0].status]));
+    log('laying it on never bumps lastModified', S().lastModified === 100);
+    log('the entry shows it', /Alpha/.test(f.contentDocument.body.textContent) && S().items[0].completedAt === '2026-01-02');
+    S().items[0].events[0].rating = 2; await w.eval('syncPull')();
+    log('a rating he changes afterwards stays his', S().items[0].events[0].rating === 2);
+
+    use(base()); sent.length = 0; await w.eval('syncPush')();
+    const g = JSON.parse(gist.files['bitacora.json'].content);
+    log('a push from a copy that never pulled carries the change, with its Letterboxd stamp', g.items[0].events[0].rating === 4.5 && g.items[0].events[0].noPost === true && g.duetApp === 1);
+    log('the app never writes Duet\'s list, nor a secret', !sent.includes('bitacora-duet.json') && !gist.files['bitacora.json'].content.includes('githubPat'), sent.join());
+    const his = base(); his.items[0].events[0].rating = 1; use(his); await w.eval('syncPull')();
+    log('his rating beats Duet\'s; the status he left alone changes', S().items[0].events[0].rating === 1 && S().items[0].status === 'done');
+    use(base()); put('bitacora-duet.json', 'nonsense'); await w.eval('syncPull')(); log('an unreadable list breaks nothing', S().items.length === 2);
+    use(base()); ops(rate); await w.eval('syncPull')(); const w2 = await load(); log('it survives a reload', w2.eval('state').items[0].events[0].rating === 4.5 && !!w2.eval('state').duetSeen.o1);
+
+    // CONTROL: without the fold, that push loses it
+    const w3 = w2, fold = w3.duetFold; w3.duetFold = () => 0; w3.__s = clean(base()); w3.eval('state = window.__s'); await w3.eval('syncPush')(); w3.duetFold = fold;
+    log('CONTROL: without the fold the push loses it', JSON.parse(gist.files['bitacora.json'].content).items[0].events[0].rating === 0);
+    localStorage.clear(); log('ALL DONE', true);
+  } catch (e) { log('EXCEPTION', false, e.message + ' @ ' + (e.stack || '').split('\n')[1]); }
+})();
+</script></body></html>
